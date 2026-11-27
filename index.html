@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>THIRAI 3D STUDIO PRO</title>
+  <title>THIRAI 3D STUDIO — Phase 2</title>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&family=JetBrains+Mono:wght@500;700&family=Noto+Sans+Tamil:wght@400;600;700&display=swap" rel="stylesheet" />
-  <script src="https://cdn.tailwindcss.com/3.4.1"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tailwindcss@3.4.1"></script>
   <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react/18.2.0/umd/react.production.min.js"></script>
   <script crossorigin src="https://cdnjs.cloudflare.com/ajax/libs/react-dom/18.2.0/umd/react-dom.production.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/babel-standalone/7.23.9/babel.min.js"></script>
@@ -18,6 +18,8 @@
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     html, body, #root { height: 100%; width: 100%; margin: 0; overflow: hidden; background: #080b11; color: #f1f5f9; font-family: 'Inter', 'Noto Sans Tamil', sans-serif; }
     .font-tamil { font-family: 'Noto Sans Tamil', 'Inter', sans-serif; }
+    input[type="range"] { -webkit-appearance: none; appearance: none; background: #1e293b; height: 5px; border-radius: 999px; outline: none; }
+    input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 14px; height: 14px; border-radius: 50%; background: #06b6d4; cursor: pointer; border: 2px solid #080b11; }
     @media print { .no-print { display: none !important; } .print-only { display: block !important; } html, body, #root { height: auto !important; overflow: visible !important; background: #fff !important; color: #000 !important; } }
   </style>
 </head>
@@ -26,13 +28,12 @@
   <script type="text/babel">
     const { useState, useEffect, useRef, useMemo, useCallback } = React;
 
-    // IndexedDB for 3D models (avoids localStorage quota crash)
     const idb = {
       db: null,
       open() {
         if (this.db) return Promise.resolve(this.db);
         return new Promise((res, rej) => {
-          const r = indexedDB.open('ThiraiProDB', 1);
+          const r = indexedDB.open('ThiraiPhase2DB', 1);
           r.onupgradeneeded = (e) => e.target.result.createObjectStore('assets', { keyPath: 'id' });
           r.onsuccess = (e) => { this.db = e.target.result; res(this.db); };
           r.onerror = (e) => rej(e.target.error);
@@ -42,13 +43,30 @@
       async get(id) { const d = await this.open(); return new Promise((res) => { const tx = d.transaction('assets', 'readonly'); const rq = tx.objectStore('assets').get(id); rq.onsuccess = () => res(rq.result || null); }); }
     };
 
-    // Tanglish -> Tamil converter
     const WORDS = { naan:'நான்', naa:'நான்', nee:'நீ', avan:'அவன்', aval:'அவள்', namma:'நம்ம', enakku:'எனக்கு', enna:'என்ன', inga:'இங்க', anga:'அங்க', ippo:'இப்போ', vanakkam:'வணக்கம்', sari:'சரி', illa:'இல்ல', aama:'ஆமா', vaa:'வா', po:'போ', sollu:'சொல்லு', paaru:'பாரு', kathai:'கதை', kadhal:'காதல்', iravu:'இரவு', mazhai:'மழை', unmai:'உண்மை', mudivu:'முடிவு', irukku:'இருக்கு', vandhen:'வந்தேன்', theriyala:'தெரியல', venum:'வேணும்', romba:'ரொம்ப', nalla:'நல்ல', indha:'இந்த', andha:'அந்த' };
     const toTamil = (t) => t.split(/(\s+)/).map(w => WORDS[w.toLowerCase().replace(/[^a-z]/g,'')] || w).join('');
 
+    const ENVIRONMENTS = [
+      { id: 'indoor', label: 'Indoor Room', desc: 'Studio room with walls' },
+      { id: 'street', label: 'City Street', desc: 'Urban asphalt & buildings' },
+      { id: 'highway', label: 'Night Highway', desc: 'Expressway lane markings' },
+      { id: 'grid', label: 'Empty Studio Grid', desc: 'Clean soundstage floor' },
+      { id: 'rooftop', label: 'Rooftop', desc: 'City rooftop with parapet & skyline' },
+      { id: 'forest', label: 'Forest', desc: 'Dense trees, open clearing' },
+      { id: 'temple', label: 'Temple Hall', desc: 'Stone pillars & platform' },
+      { id: 'village', label: 'Village', desc: 'Huts with thatched roofs' },
+      { id: 'hospital', label: 'Hospital', desc: 'Corridor with ceiling lights' }
+    ];
+
+    const LIGHTING_PRESETS = [
+      { id: 'daylight', label: 'Daylight', bg: '#1e293b', ambient: 0.75, dirIntensity: 1.25 },
+      { id: 'golden', label: 'Golden Hour', bg: '#271710', ambient: 0.55, dirIntensity: 1.6 },
+      { id: 'moody', label: 'Moody Night', bg: '#070a12', ambient: 0.35, dirIntensity: 1.0 },
+      { id: 'neon', label: 'Neon Noir', bg: '#090717', ambient: 0.4, dirIntensity: 1.3 }
+    ];
+
+    const CAMERA_MOVES = ['Dolly In', 'Dolly Out', 'Pan Left', 'Pan Right', 'Tilt Up', 'Crane Up', 'Handheld'];
     const POSES = ['Idle', 'Talking', 'Sitting', 'Walking', 'Running', 'Crouching', 'Pointing', 'Fighting', 'Dramatic Action'];
-    const ENVS = ['indoor', 'street', 'highway', 'village', 'temple', 'hospital', 'rooftop', 'forest', 'grid'];
-    const MOVES = ['Static', 'Dolly In', 'Dolly Out', 'Pan Left', 'Pan Right', 'Tilt Up', 'Crane Up', 'Handheld'];
     const focalToFov = (mm) => Math.round((2 * Math.atan(24 / (2 * mm)) * 180) / Math.PI);
 
     const initProject = () => ({
@@ -56,7 +74,8 @@
       activeSceneId: 's1',
       models: [],
       scenes: [{
-        id: 's1', number: 1, heading: 'INT. MIDNIGHT CAFE - NIGHT', env: 'indoor', tod: 21, weather: 'Fog', activeCam: 'c1',
+        id: 's1', number: 1, heading: 'INT. MIDNIGHT CAFE - NIGHT',
+        environment: 'indoor', lighting: 'moody', tod: 21, weather: 'none', activeCam: 'c1',
         cameras: [
           { id: 'c1', name: 'CAM A', pos: [0.4, 2.7, 6.2], target: [0, 1, 0], focal: 35, shot: 'Wide Shot' },
           { id: 'c2', name: 'CAM B', pos: [-0.2, 1.65, 2.5], target: [-1.1, 1.35, 0.2], focal: 50, shot: 'Medium' },
@@ -76,20 +95,101 @@
       }]
     });
 
+    function buildEnvironmentGroup(envType) {
+      const envGroup = new THREE.Group();
+      const B = (w, h, d, x, y, z, c) => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 }));
+        m.position.set(x, y, z); m.castShadow = m.receiveShadow = true; envGroup.add(m); return m;
+      };
+
+      const floor = new THREE.Mesh(
+        new THREE.PlaneGeometry(60, 60),
+        new THREE.MeshStandardMaterial({ color: '#111622', roughness: 0.85 })
+      );
+      floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true;
+      envGroup.add(floor);
+
+      const grid = new THREE.GridHelper(36, 36, 0x334155, 0x1e293b);
+      grid.position.y = 0.005;
+      envGroup.add(grid);
+
+      if (envType === 'indoor') {
+        B(14, 4.2, 0.25, 0, 2.1, -5.5, '#262f40');
+        B(0.25, 4.2, 11, -7, 2.1, 0, '#262f40');
+      } else if (envType === 'street') {
+        floor.material.color.set('#181c24');
+        B(3.2, 5, 6, -6.5, 2.5, -5, '#172033');
+        B(3.2, 6, 6, 6.5, 3, -3, '#172033');
+      } else if (envType === 'highway') {
+        floor.material.color.set('#101319');
+        const st = new THREE.MeshBasicMaterial({ color: '#f59e0b' });
+        for (let z = -18; z <= 18; z += 3.2) {
+          const m = new THREE.Mesh(new THREE.PlaneGeometry(0.18, 1.5), st);
+          m.rotation.x = -Math.PI / 2; m.position.set(0, 0.012, z); envGroup.add(m);
+        }
+      }
+      if (envType === 'rooftop') {
+        floor.material.color.set('#2a2f3a');
+        B(14,0.9,0.3,0,0.45,-6,'#3b4252'); B(14,0.9,0.3,0,0.45,6,'#3b4252');
+        B(0.3,0.9,12,-7,0.45,0,'#3b4252'); B(0.3,0.9,12,7,0.45,0,'#3b4252');
+        B(2,1.6,2,-4,0.8,-3.5,'#475569');
+        [[-14,9,-18],[10,13,-20],[18,7,-16],[-8,16,-24]].forEach(([x,h,z]) => B(5,h,5,x,h/2,z,'#141a28'));
+      }
+      if (envType === 'forest') {
+        floor.material.color.set('#16261a');
+        let s = 7; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+        const tm = new THREE.MeshStandardMaterial({ color: '#5c3a21', roughness: 0.9 });
+        const lm = new THREE.MeshStandardMaterial({ color: '#166534', roughness: 0.8 });
+        for (let i = 0; i < 40; i++) {
+          const x = (rnd() - 0.5) * 34, z = (rnd() - 0.5) * 34 - 4;
+          if (Math.abs(x) < 2.5 && Math.abs(z) < 2.5) continue;
+          const h = 2 + rnd() * 2.5;
+          const t = new THREE.Mesh(new THREE.CylinderGeometry(0.15, 0.22, h, 8), tm);
+          t.position.set(x, h / 2, z); t.castShadow = true; envGroup.add(t);
+          const c = new THREE.Mesh(new THREE.ConeGeometry(1.1, h, 10), lm);
+          c.position.set(x, h + h * 0.35, z); c.castShadow = true; envGroup.add(c);
+        }
+      }
+      if (envType === 'temple') {
+        floor.material.color.set('#3a3226');
+        B(10,0.3,14,0,0.15,-2,'#6b5b45'); B(9,0.4,15,0,4.5,-2,'#5a4a36'); B(10,6,0.4,0,3,-9.5,'#4a3d2c');
+        const sm = new THREE.MeshStandardMaterial({ color: '#7a6a52', roughness: 0.85 });
+        [-3.5, 3.5].forEach((x) => [-7,-4,-1,2].forEach((z) => {
+          const p = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.36, 4.2, 14), sm);
+          p.position.set(x, 2.2, z); p.castShadow = true; envGroup.add(p);
+        }));
+      }
+      if (envType === 'village') {
+        floor.material.color.set('#3b3a2a');
+        [[-6,-5],[5,-6],[-8,3],[8,2]].forEach(([x,z]) => {
+          B(3,2,3,x,1,z,'#8b6b4a');
+          const r = new THREE.Mesh(new THREE.ConeGeometry(2.6,1.4,4), new THREE.MeshStandardMaterial({ color: '#7c4a2d' }));
+          r.position.set(x,2.7,z); r.rotation.y = Math.PI / 4; r.castShadow = true; envGroup.add(r);
+        });
+      }
+      if (envType === 'hospital') {
+        floor.material.color.set('#aab4c0');
+        B(14,4,0.25,0,2,-5.5,'#dbe4ee'); B(0.25,4,11,-7,2,0,'#dbe4ee'); B(0.25,4,11,7,2,0,'#dbe4ee');
+        B(2,0.6,0.9,-3,0.5,-3,'#e2e8f0');
+        [-4,0,4].forEach((x) => {
+          const l = new THREE.Mesh(new THREE.PlaneGeometry(2,0.4), new THREE.MeshBasicMaterial({ color: '#f8fafc' }));
+          l.rotation.x = Math.PI / 2; l.position.set(x,3.95,0); envGroup.add(l);
+        });
+      }
+      return envGroup;
+    }
+
     function buildMannequin(ent, sel) {
-      const g = new THREE.Group();
-      g.userData.id = ent.id;
+      const g = new THREE.Group(); g.userData.id = ent.id;
       const mat = new THREE.MeshStandardMaterial({ color: ent.color || '#06b6d4', roughness: 0.45 });
       const skin = new THREE.MeshStandardMaterial({ color: '#e2b49a' });
       const dark = new THREE.MeshStandardMaterial({ color: '#1e293b' });
       const hipY = ent.pose === 'Sitting' ? 0.55 : ent.pose === 'Crouching' ? 0.65 : 0.92;
-
       const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.17, 0.54, 14), mat);
       torso.position.y = hipY + 0.34; torso.castShadow = true;
       const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 16, 16), skin);
       head.position.y = hipY + 0.82; head.castShadow = true;
       g.add(torso, head);
-
       [-1, 1].forEach(s => {
         const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.04, 0.5, 10), mat);
         arm.position.set(s * 0.27, hipY + 0.32, 0);
@@ -100,16 +200,13 @@
         if (ent.pose === 'Running' || ent.pose === 'Walking') leg.rotation.x = s * 0.45;
         g.add(arm, leg);
       });
-
       const ring = new THREE.Mesh(new THREE.RingGeometry(0.4, 0.5, 28), new THREE.MeshBasicMaterial({ color: sel ? '#f59e0b' : ent.color, side: THREE.DoubleSide }));
-      ring.rotation.x = -Math.PI / 2; ring.position.y = 0.02;
-      g.add(ring);
+      ring.rotation.x = -Math.PI / 2; ring.position.y = 0.02; g.add(ring);
       return g;
     }
 
     function buildProp(ent, sel) {
-      const g = new THREE.Group();
-      g.userData.id = ent.id;
+      const g = new THREE.Group(); g.userData.id = ent.id;
       const m = new THREE.MeshStandardMaterial({ color: ent.color || '#64748b' });
       const d = new THREE.MeshStandardMaterial({ color: '#0f172a' });
       if (ent.propType === 'table') {
@@ -117,9 +214,6 @@
       } else if (ent.propType === 'car') {
         const body = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.55, 3.8), m); body.position.y = 0.48;
         const cab = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.5, 1.9), d); cab.position.set(0, 0.98, -0.15); g.add(body, cab);
-      } else if (ent.propType === 'tree') {
-        const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.24, 1.4), new THREE.MeshStandardMaterial({ color: '#5c3a21' })); tr.position.y = 0.7;
-        const lv = new THREE.Mesh(new THREE.ConeGeometry(1.1, 2.2, 12), new THREE.MeshStandardMaterial({ color: '#15803d' })); lv.position.y = 2.2; g.add(tr, lv);
       } else {
         const box = new THREE.Mesh(new THREE.BoxGeometry(0.8, 0.8, 0.8), m); box.position.y = 0.4; g.add(box);
       }
@@ -130,88 +224,133 @@
       return g;
     }
 
-    function App() {
-      const [proj, setProj] = useState(() => {
-        try { const r = localStorage.getItem('thirai_compact_v1'); if (r) return JSON.parse(r); } catch (e) {}
-        return initProject();
-      });
-      const [hist, setHist] = useState({ past: [], future: [] });
-      const [tab, setTab] = useState('stage');
-      const [selId, setSelId] = useState('e1');
-      const [gizmoMode, setGizmoMode] = useState('translate');
-      const [aspect, setAspect] = useState('2.39:1');
-      const [tanglish, setTanglish] = useState(true);
-      const [blkType, setBlkType] = useState('Dialogue');
-      const [blkText, setBlkText] = useState('');
-      const [animOpen, setAnimOpen] = useState(false);
-      const [animIdx, setAnimIdx] = useState(0);
-      const [toast, setToast] = useState('');
-
+    function StageViewport({ scene, selId, onSelect, onUpdateEntity, onCameraChange, gizmoMode, viewportApiRef }) {
       const mountRef = useRef(null);
-      const apiRef = useRef({});
-      const modelFileRef = useRef(null);
+      const threeRef = useRef({});
+      const cbRef = useRef({ onSelect, onUpdateEntity, onCameraChange });
+      useEffect(() => { cbRef.current = { onSelect, onUpdateEntity, onCameraChange }; }, [onSelect, onUpdateEntity, onCameraChange]);
 
-      const sc = useMemo(() => proj.scenes.find(s => s.id === proj.activeSceneId) || proj.scenes[0], [proj]);
-      const cam = useMemo(() => sc.cameras.find(c => c.id === sc.activeCam) || sc.cameras[0], [sc]);
-      const selEnt = useMemo(() => sc.entities.find(e => e.id === selId) || null, [sc, selId]);
+      const [mv, setMv] = useState('Dolly In');
+      const [dur, setDur] = useState(3);
+      const [ease, setEase] = useState('easeInOut');
+      const [playing, setPlaying] = useState(false);
+      const [safe, setSafe] = useState('off');
+      const [thirds, setThirds] = useState(false);
+      const [vp, setVp] = useState({ w: 0, h: 0 });
+      const ratio = { '16:9': 16 / 9, '2.39:1': 2.39, '4:3': 4 / 3 }[safe];
+      const fw = ratio ? Math.min(vp.w, vp.h * ratio) : vp.w;
+      const fh = ratio ? fw / ratio : vp.h;
 
-      const notify = (m) => { setToast(m); setTimeout(() => setToast(''), 2200); };
-      const commit = useCallback((fn) => {
-        setProj(curr => {
-          const next = fn(curr);
-          setHist(h => ({ past: [...h.past.slice(-15), curr], future: [] }));
-          return next;
-        });
-      }, []);
+      const cam = useMemo(() => scene.cameras.find(c => c.id === scene.activeCam) || scene.cameras[0], [scene]);
 
-      const updateSc = useCallback((fn) => commit(p => ({ ...p, scenes: p.scenes.map(s => s.id === p.activeSceneId ? fn(s) : s) })), [commit]);
-
-      useEffect(() => { try { localStorage.setItem('thirai_compact_v1', JSON.stringify(proj)); } catch (e) {} }, [proj]);
-
-      // Three.js Viewport Setup
       useEffect(() => {
         const el = mountRef.current;
         if (!el) return;
-        const scene = new THREE.Scene();
-        const camera = new THREE.PerspectiveCamera(45, el.clientWidth / Math.max(1, el.clientHeight), 0.1, 120);
+        const threeScene = new THREE.Scene();
+        threeScene.background = new THREE.Color('#070a12');
+        threeScene.fog = new THREE.FogExp2('#070a12', 0.022);
+
+        const camera = new THREE.PerspectiveCamera(focalToFov(cam.focal || 35), Math.max(1, el.clientWidth) / Math.max(1, el.clientHeight), 0.1, 140);
+        camera.position.set(...cam.pos);
+
         const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
-        renderer.setSize(el.clientWidth, el.clientHeight);
+        renderer.setSize(el.clientWidth || 640, el.clientHeight || 400);
         renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
         renderer.shadowMap.enabled = true;
         el.innerHTML = ''; el.appendChild(renderer.domElement);
 
-        const amb = new THREE.AmbientLight('#ffffff', 0.6);
-        const dir = new THREE.DirectionalLight('#fffbeb', 1.3);
-        dir.position.set(6, 10, 6); dir.castShadow = true;
-        scene.add(amb, dir);
-
-        const floor = new THREE.Mesh(new THREE.PlaneGeometry(50, 50), new THREE.MeshStandardMaterial({ color: '#111622' }));
-        floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true;
-        const grid = new THREE.GridHelper(30, 30, 0x334155, 0x1e293b);
-        scene.add(floor, grid);
+        const ambientLight = new THREE.AmbientLight('#ffffff', 0.55);
+        const dirLight = new THREE.DirectionalLight('#fffbeb', 1.3);
+        dirLight.position.set(6, 10, 6); dirLight.castShadow = true;
+        threeScene.add(ambientLight, dirLight);
 
         const orbit = new THREE.OrbitControls(camera, renderer.domElement);
         orbit.enableDamping = true; orbit.maxPolarAngle = Math.PI / 2 - 0.02;
+        orbit.target.set(...cam.target); orbit.update();
+
         const transform = new THREE.TransformControls(camera, renderer.domElement);
         transform.addEventListener('dragging-changed', e => {
           orbit.enabled = !e.value;
           if (!e.value && transform.object?.userData.id) {
             const o = transform.object;
-            updateSc(s => ({ ...s, entities: s.entities.map(x => x.id === o.userData.id ? { ...x, pos: [+o.position.x.toFixed(2), Math.max(0, +o.position.y.toFixed(2)), +o.position.z.toFixed(2)], rotY: +o.rotation.y.toFixed(2), scale: +o.scale.x.toFixed(2) } : x) }));
+            cbRef.current.onUpdateEntity(o.userData.id, { pos: [+o.position.x.toFixed(2), Math.max(0, +o.position.y.toFixed(2)), +o.position.z.toFixed(2)], rotY: +o.rotation.y.toFixed(2), scale: +o.scale.x.toFixed(2) });
           }
         });
-        scene.add(transform);
+        threeScene.add(transform);
 
-        const holder = new THREE.Group();
-        scene.add(holder);
-        const meshMap = new Map();
+        const envHolder = new THREE.Group();
+        const entHolder = new THREE.Group();
+        threeScene.add(envHolder, entHolder);
+
         const clock = new THREE.Clock();
-
-        apiRef.current = {
-          scene, camera, renderer, orbit, transform, holder, meshMap, amb,
-          snap: () => { const p = transform.object; if (p) transform.detach(); renderer.render(scene, camera); const u = renderer.domElement.toDataURL('image/jpeg', 0.65); if (p) transform.attach(p); return u; },
-          resize: () => { if (el.clientWidth && el.clientHeight) { camera.aspect = el.clientWidth / el.clientHeight; camera.updateProjectionMatrix(); renderer.setSize(el.clientWidth, el.clientHeight); } }
+        let moveRaf = null, moveDone = null;
+        const stopMove = () => {
+          if (moveRaf) { cancelAnimationFrame(moveRaf); moveRaf = null; }
+          if (moveDone) { const f = moveDone; moveDone = null; f(); }
         };
+        orbit.addEventListener('start', stopMove);
+
+        threeRef.current = { threeScene, camera, renderer, orbit, transform, ambientLight, dirLight, envHolder, entHolder, meshMap: new Map(), weather: null };
+
+        if (viewportApiRef) {
+          viewportApiRef.current = {
+            stopMove,
+            playMove: (type, durSec, easeName, done) => {
+              stopMove();
+              moveDone = done;
+              const p0 = camera.position.clone(), t0 = orbit.target.clone();
+              const dir = new THREE.Vector3().subVectors(t0, p0).normalize();
+              const right = new THREE.Vector3().crossVectors(dir, camera.up).normalize();
+              const p1 = p0.clone(), t1 = t0.clone();
+              if (type === 'Dolly In') p1.addScaledVector(dir, 2.5);
+              if (type === 'Dolly Out') p1.addScaledVector(dir, -2.5);
+              if (type === 'Pan Left') t1.addScaledVector(right, -2.5);
+              if (type === 'Pan Right') t1.addScaledVector(right, 2.5);
+              if (type === 'Tilt Up') t1.y += 1.5;
+              if (type === 'Crane Up') p1.y += 2.5;
+              const E = {
+                linear: (t) => t,
+                easeIn: (t) => t * t,
+                easeOut: (t) => 1 - (1 - t) * (1 - t),
+                easeInOut: (t) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2)
+              };
+              const start = performance.now();
+              const step = (now) => {
+                const k = Math.min((now - start) / (durSec * 1000), 1);
+                const e = (E[easeName] || E.linear)(k);
+                camera.position.lerpVectors(p0, p1, e);
+                orbit.target.lerpVectors(t0, t1, e);
+                if (type === 'Handheld') {
+                  const s = now / 1000;
+                  camera.position.x = p0.x + Math.sin(s * 7) * 0.02;
+                  camera.position.y = p0.y + Math.sin(s * 9.3) * 0.015;
+                  orbit.target.x = t0.x + Math.sin(s * 5.1) * 0.03;
+                }
+                orbit.update();
+                if (k < 1) { moveRaf = requestAnimationFrame(step); return; }
+                moveRaf = null;
+                if (type === 'Handheld') { camera.position.copy(p0); orbit.target.copy(t0); orbit.update(); }
+                cbRef.current.onCameraChange({
+                  pos: camera.position.toArray().map((n) => Number(n.toFixed(2))),
+                  target: orbit.target.toArray().map((n) => Number(n.toFixed(2)))
+                });
+                const f = moveDone; moveDone = null; if (f) f();
+              };
+              moveRaf = requestAnimationFrame(step);
+            },
+            snap: () => {
+              const p = transform.object; if (p) transform.detach();
+              renderer.render(threeScene, camera);
+              const u = renderer.domElement.toDataURL('image/jpeg', 0.68);
+              if (p) transform.attach(p);
+              return u;
+            },
+            resize: () => {
+              const w = el.clientWidth, h = el.clientHeight;
+              if (w > 0 && h > 0) { camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h); setVp({ w, h }); }
+            }
+          };
+        }
 
         const ray = new THREE.Raycaster(), ptr = new THREE.Vector2();
         let down = { x: 0, y: 0 };
@@ -221,67 +360,135 @@
           const r = renderer.domElement.getBoundingClientRect();
           ptr.x = ((e.clientX - r.left) / r.width) * 2 - 1; ptr.y = -((e.clientY - r.top) / r.height) * 2 + 1;
           ray.setFromCamera(ptr, camera);
-          const hits = ray.intersectObjects(holder.children, true);
+          const hits = ray.intersectObjects(entHolder.children, true);
           if (hits.length) {
             let h = hits[0].object; while (h && !h.userData.id) h = h.parent;
-            if (h?.userData.id) setSelId(h.userData.id);
-          } else setSelId(null);
+            if (h?.userData.id) cbRef.current.onSelect(h.userData.id);
+          } else cbRef.current.onSelect(null);
         });
 
-        let id;
-        const loop = () => {
-          id = requestAnimationFrame(loop);
+        let animId;
+        const animate = () => {
+          animId = requestAnimationFrame(animate);
           const dt = clock.getDelta();
-          meshMap.forEach(v => v.mixer && v.mixer.update(dt));
-          orbit.update(); renderer.render(scene, camera);
+          if (threeRef.current.weather) threeRef.current.weather.tick(dt);
+          orbit.update();
+          renderer.render(threeScene, camera);
         };
-        loop();
+        animate();
 
-        const ro = new ResizeObserver(() => apiRef.current.resize());
+        const ro = new ResizeObserver(() => {
+          const w = el.clientWidth, h = el.clientHeight;
+          if (w > 0 && h > 0) {
+            camera.aspect = w / h; camera.updateProjectionMatrix(); renderer.setSize(w, h); setVp({ w, h });
+          }
+        });
         ro.observe(el);
-        return () => { cancelAnimationFrame(id); ro.disconnect(); renderer.dispose(); };
+
+        return () => {
+          stopMove();
+          cancelAnimationFrame(animId);
+          ro.disconnect();
+          renderer.dispose();
+        };
       }, []);
 
-      // Sync entities incrementally
       useEffect(() => {
-        const { scene, holder, transform, meshMap, amb } = apiRef.current;
-        if (!scene) return;
-        scene.background = new THREE.Color(sc.tod >= 7 && sc.tod <= 18 ? '#1e293b' : '#070a12');
-        amb.intensity = sc.tod >= 7 && sc.tod <= 18 ? 0.85 : 0.4;
-        scene.fog = sc.weather === 'Fog' ? new THREE.FogExp2('#090d16', 0.04) : null;
+        const { envHolder } = threeRef.current;
+        if (!envHolder) return;
+        envHolder.clear();
+        envHolder.add(buildEnvironmentGroup(scene.environment));
+      }, [scene.environment]);
 
-        const ids = new Set(sc.entities.map(e => e.id));
-        meshMap.forEach((v, k) => { if (!ids.has(k)) { if (transform.object === v.obj) transform.detach(); holder.remove(v.obj); meshMap.delete(k); } });
+      useEffect(() => {
+        const { dirLight, ambientLight, threeScene } = threeRef.current;
+        if (!threeScene || scene.tod == null) return;
+        const p = LIGHTING_PRESETS.find((l) => l.id === scene.lighting) || LIGHTING_PRESETS[2];
+        const a = ((scene.tod - 6) / 12) * Math.PI;
+        const sun = Math.max(Math.sin(a), 0);
+        dirLight.position.set(Math.cos(a) * 10, 2 + sun * 9, 6);
+        dirLight.intensity = p.dirIntensity * (0.15 + 0.85 * sun);
+        ambientLight.intensity = p.ambient * (0.5 + 0.5 * sun);
+        const sky = new THREE.Color('#05070d').lerp(new THREE.Color(p.bg), sun);
+        threeScene.background = sky;
+        threeScene.fog.color = sky.clone();
+      }, [scene.tod, scene.lighting, scene.environment]);
+
+      useEffect(() => {
+        const { threeScene } = threeRef.current;
+        if (!threeScene) return;
+        const old = threeRef.current.weather;
+        if (old) { threeScene.remove(old.obj); old.obj.geometry.dispose(); old.obj.material.dispose(); threeRef.current.weather = null; }
+        const mode = scene.weather || 'none';
+        threeScene.fog.density = mode === 'smoke' ? 0.07 : mode === 'rain' ? 0.038 : 0.022;
+        if (mode === 'none') return;
+        const g = new THREE.BufferGeometry();
+        let obj, tick;
+        if (mode === 'rain') {
+          const N = 1400, pos = new Float32Array(N * 6);
+          for (let i = 0; i < N; i++) {
+            const x = (Math.random() - 0.5) * 26, y = Math.random() * 11, z = (Math.random() - 0.5) * 26;
+            pos.set([x, y, z, x, y + 0.4, z], i * 6);
+          }
+          g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+          obj = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: '#9fb8d6', transparent: true, opacity: 0.45 }));
+          tick = (dt) => {
+            const a = g.attributes.position.array;
+            for (let i = 0; i < N; i++) {
+              const k = i * 6;
+              a[k + 1] -= dt * 16; a[k + 4] -= dt * 16;
+              if (a[k + 4] < 0) { a[k + 1] += 11; a[k + 4] += 11; }
+            }
+            g.attributes.position.needsUpdate = true;
+          };
+        } else {
+          const N = 260, pos = new Float32Array(N * 3);
+          for (let i = 0; i < N; i++) pos.set([(Math.random() - 0.5) * 20, Math.random() * 6, (Math.random() - 0.5) * 20], i * 3);
+          g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+          obj = new THREE.Points(g, new THREE.PointsMaterial({ color: '#cbd5e1', size: 1.4, transparent: true, opacity: 0.12, depthWrite: false }));
+          tick = (dt) => {
+            const a = g.attributes.position.array;
+            for (let i = 0; i < N; i++) { a[i * 3 + 1] += dt * 0.35; if (a[i * 3 + 1] > 6) a[i * 3 + 1] -= 6; }
+            g.attributes.position.needsUpdate = true;
+          };
+        }
+        obj.frustumCulled = false;
+        threeScene.add(obj);
+        threeRef.current.weather = { obj, tick };
+      }, [scene.weather, scene.lighting, scene.environment]);
+
+      useEffect(() => {
+        const { entHolder, transform, meshMap } = threeRef.current;
+        if (!entHolder) return;
+        const ids = new Set(scene.entities.map(e => e.id));
+        meshMap.forEach((v, k) => { if (!ids.has(k)) { if (transform.object === v.obj) transform.detach(); entHolder.remove(v.obj); meshMap.delete(k); } });
 
         (async () => {
-          for (const ent of sc.entities) {
+          for (const ent of scene.entities) {
             const isSel = ent.id === selId;
             const sig = `${ent.kind}|${ent.propType}|${ent.color}|${ent.pose}|${ent.modelId}|${isSel}`;
             let rec = meshMap.get(ent.id);
             if (!rec || rec.sig !== sig) {
-              if (rec) { if (transform.object === rec.obj) transform.detach(); holder.remove(rec.obj); }
+              if (rec) { if (transform.object === rec.obj) transform.detach(); entHolder.remove(rec.obj); }
               let obj, mixer = null;
               if (ent.modelId) {
                 const asset = await idb.get(ent.modelId);
                 if (asset) {
                   const g = new THREE.Group(); g.userData.id = ent.id;
-                  if (asset.ext === 'obj') {
-                    const m = new THREE.OBJLoader().parse(new TextDecoder().decode(asset.buffer));
-                    g.add(m);
-                  } else {
+                  if (asset.ext === 'obj') g.add(new THREE.OBJLoader().parse(new TextDecoder().decode(asset.buffer)));
+                  else {
                     const gltf = await new Promise(r => new THREE.GLTFLoader().parse(asset.buffer, '', r));
                     g.add(gltf.scene);
                     if (gltf.animations?.length) { mixer = new THREE.AnimationMixer(gltf.scene); mixer.clipAction(gltf.animations[0]).play(); }
                   }
                   const box = new THREE.Box3().setFromObject(g); const sz = new THREE.Vector3(); box.getSize(sz);
                   const scF = 1.8 / (Math.max(sz.x, sz.y, sz.z) || 1);
-                  g.children[0].scale.multiplyScalar(scF);
-                  g.children[0].position.y = -box.min.y * scF;
+                  g.children[0].scale.multiplyScalar(scF); g.children[0].position.y = -box.min.y * scF;
                   obj = g;
                 }
               }
               if (!obj) obj = ent.kind === 'character' ? buildMannequin(ent, isSel) : buildProp(ent, isSel);
-              holder.add(obj);
+              entHolder.add(obj);
               rec = { obj, sig, mixer };
               meshMap.set(ent.id, rec);
             }
@@ -291,20 +498,98 @@
             rec.obj.visible = ent.visible !== false;
           }
           const selRec = selId ? meshMap.get(selId) : null;
-          const selData = sc.entities.find(x => x.id === selId);
+          const selData = scene.entities.find(x => x.id === selId);
           if (selRec && selData && !selData.locked) transform.attach(selRec.obj); else transform.detach();
         })();
-      }, [sc, selId]);
+      }, [scene.entities, selId]);
 
-      useEffect(() => { if (apiRef.current.transform) apiRef.current.transform.setMode(gizmoMode); }, [gizmoMode]);
+      useEffect(() => { if (threeRef.current.transform) threeRef.current.transform.setMode(gizmoMode); }, [gizmoMode]);
       useEffect(() => {
-        const { camera, orbit } = apiRef.current;
+        const { camera, orbit } = threeRef.current;
         if (!camera || !cam) return;
         camera.position.set(...cam.pos); orbit.target.set(...cam.target);
         camera.fov = focalToFov(cam.focal || 35); camera.updateProjectionMatrix(); orbit.update();
-      }, [sc.id, sc.activeCam, cam.focal]);
+      }, [scene.id, scene.activeCam, cam.focal]);
 
-      useEffect(() => { if (tab === 'stage') setTimeout(() => apiRef.current.resize?.(), 50); }, [tab]);
+      return (
+        <div className="relative w-full h-full bg-[#070a12] overflow-hidden select-none">
+          <div ref={mountRef} className="w-full h-full cursor-grab active:cursor-grabbing" />
+          {(ratio || thirds) && (
+            <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
+              <div className="relative" style={{ width: fw, height: fh, boxShadow: ratio ? '0 0 0 9999px rgba(0,0,0,0.6)' : 'none', border: '1px solid rgba(255,255,255,0.5)' }}>
+                {thirds && [33.33, 66.66].map((p) => (
+                  <React.Fragment key={p}>
+                    <div className="absolute top-0 bottom-0 w-px bg-white/40" style={{ left: p + '%' }} />
+                    <div className="absolute left-0 right-0 h-px bg-white/40" style={{ top: p + '%' }} />
+                  </React.Fragment>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="absolute bottom-2 left-2 right-2 bg-[#0f1520]/92 border border-[#232f46] rounded-xl p-2 flex flex-col gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <select value={mv} onChange={(e) => setMv(e.target.value)} className="bg-[#0b1019] border border-[#232f46] rounded px-1.5 py-1 text-slate-200">
+                {CAMERA_MOVES.map((m) => <option key={m}>{m}</option>)}
+              </select>
+              <input type="number" min="0.5" max="20" step="0.5" value={dur} onChange={(e) => setDur(Number(e.target.value) || 3)} className="w-14 bg-[#0b1019] border border-[#232f46] rounded px-1.5 py-1 text-slate-200" title="Seconds" />
+              <select value={ease} onChange={(e) => setEase(e.target.value)} className="bg-[#0b1019] border border-[#232f46] rounded px-1.5 py-1 text-slate-200">
+                {['linear', 'easeIn', 'easeOut', 'easeInOut'].map((m) => <option key={m}>{m}</option>)}
+              </select>
+              <button
+                onClick={() => {
+                  if (playing) { viewportApiRef.current?.stopMove?.(); return; }
+                  viewportApiRef.current?.playMove?.(mv, dur, ease, () => setPlaying(false));
+                  setPlaying(true);
+                }}
+                className="px-2.5 py-1 rounded bg-cyan-500 text-slate-950 font-bold"
+              >
+                {playing ? '■ Stop' : '▶ Play Move'}
+              </button>
+              <select value={safe} onChange={(e) => setSafe(e.target.value)} className="bg-[#0b1019] border border-[#232f46] rounded px-1.5 py-1 text-slate-200">
+                {['off', '16:9', '2.39:1', '4:3'].map((m) => <option key={m} value={m}>{m === 'off' ? 'Safe frame' : m}</option>)}
+              </select>
+              <button onClick={() => setThirds((t) => !t)} className={`px-2 py-1 rounded border ${thirds ? 'bg-amber-500 text-slate-950 border-amber-500' : 'border-[#232f46] text-slate-300'}`}>
+                Thirds
+              </button>
+            </div>
+            <div className="flex items-center gap-2 pt-1 border-t border-[#1e293b]">
+              <span className="text-[11px] font-mono text-cyan-400 font-bold">{cam.focal}mm</span>
+              <input
+                type="range" min="18" max="100" value={cam.focal}
+                onChange={(e) => onCameraChange({ focal: +e.target.value })}
+                className="flex-1"
+              />
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    function App() {
+      const [proj, setProj] = useState(initProject);
+      const [tab, setTab] = useState('stage');
+      const [leftTab, setLeftTab] = useState('stage');
+      const [selId, setSelId] = useState('e1');
+      const [gizmoMode, setGizmoMode] = useState('translate');
+      const [tanglish, setTanglish] = useState(true);
+      const [blkText, setBlkText] = useState('');
+      const viewportApiRef = useRef(null);
+      const modelFileRef = useRef(null);
+
+      const sc = useMemo(() => proj.scenes.find(s => s.id === proj.activeSceneId) || proj.scenes[0], [proj]);
+      const cam = useMemo(() => sc.cameras.find(c => c.id === sc.activeCam) || sc.cameras[0], [sc]);
+
+      const updateActiveScene = useCallback((fn) => {
+        setProj(p => ({ ...p, scenes: p.scenes.map(s => s.id === p.activeSceneId ? fn(s) : s) }));
+      }, []);
+
+      const captureShot = () => {
+        const thumb = viewportApiRef.current?.snap?.();
+        const code = `${sc.number}${String.fromCharCode(65 + sc.shots.length)}`;
+        const lastDlg = [...sc.script].reverse().find(b => b.type === 'Dialogue');
+        updateActiveScene(s => ({ ...s, shots: [...s.shots, { id: 'sh-' + Date.now(), code, focal: cam.focal, dialogue: lastDlg?.text || '', thumb }] }));
+      };
 
       const import3D = async (files) => {
         for (const f of files) {
@@ -314,143 +599,145 @@
           const modelId = 'm-' + Date.now();
           await idb.put({ id: modelId, name: f.name, ext, buffer });
           const eid = 'ent-' + Date.now();
-          commit(p => ({
+          setProj(p => ({
             ...p,
             models: [...p.models, { id: modelId, name: f.name }],
             scenes: p.scenes.map(s => s.id === p.activeSceneId ? { ...s, entities: [...s.entities, { id: eid, kind: 'prop', propType: 'model', name: f.name, color: '#38bdf8', pos: [0, 0, 0], rotY: 0, scale: 1, visible: true, locked: false, modelId }] } : s)
           }));
-          setSelId(eid); notify(`Imported ${f.name}`);
+          setSelId(eid);
         }
       };
 
-      const captureShot = () => {
-        const thumb = apiRef.current.snap?.();
-        const code = `${sc.number}${String.fromCharCode(65 + sc.shots.length)}`;
-        const lastDlg = [...sc.script].reverse().find(b => b.type === 'Dialogue');
-        updateSc(s => ({ ...s, shots: [...s.shots, { id: 'sh-' + Date.now(), code, shot: cam.shot, focal: cam.focal, move: 'Dolly In', dur: 3, dialogue: lastDlg?.text || '', thumb }] }));
-        notify(`Captured Shot ${code}`);
-      };
+      useEffect(() => { if (tab === 'stage') setTimeout(() => viewportApiRef.current?.resize?.(), 60); }, [tab]);
 
       return (
         <div className="h-full w-full flex flex-col bg-[#080b11] text-slate-100">
           <input ref={modelFileRef} type="file" accept=".glb,.gltf,.obj" className="hidden" onChange={e => e.target.files?.length && import3D(Array.from(e.target.files))} />
 
-          {/* Header */}
-          <header className="no-print h-12 shrink-0 bg-[#0f1520] border-b border-[#232f46] px-2.5 flex items-center justify-between gap-1.5">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className="text-xs font-extrabold text-amber-400 shrink-0">THIRAI 3D</span>
-              <input value={proj.title} onChange={e => setProj(p => ({ ...p, title: e.target.value }))} className="bg-[#161f30] border border-[#232f46] rounded px-2 py-1 text-xs w-28 sm:w-48 truncate font-tamil" />
-              <button onClick={() => hist.past.length && setProj(hist.past[hist.past.length - 1])} className="px-2 py-1 rounded bg-[#161f30] text-[10px]">Undo</button>
-            </div>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button onClick={() => modelFileRef.current?.click()} className="px-2 py-1.5 rounded bg-[#161f30] border border-cyan-500/40 text-cyan-300 text-[11px] font-bold">+ 3D</button>
-              <button onClick={captureShot} className="px-2.5 py-1.5 rounded bg-amber-500 text-slate-950 text-[11px] font-bold">📸 Shot</button>
-              <button onClick={() => { setAnimIdx(0); setAnimOpen(true); }} className="px-2 py-1.5 rounded bg-[#161f30] text-emerald-400 text-[11px] font-bold">▶</button>
-              <button onClick={() => window.print()} className="px-2 py-1.5 rounded bg-[#161f30] text-slate-200 text-[11px] hidden sm:inline">PDF</button>
+          <header className="no-print h-12 shrink-0 bg-[#0f1520] border-b border-[#232f46] px-3 flex items-center justify-between gap-2">
+            <span className="text-xs font-extrabold text-amber-400">THIRAI 3D PHASE 2</span>
+            <div className="flex gap-1.5">
+              <button onClick={() => modelFileRef.current?.click()} className="px-2.5 py-1 rounded bg-[#161f30] border border-cyan-500/40 text-cyan-300 text-xs font-bold">+ 3D</button>
+              <button onClick={captureShot} className="px-2.5 py-1 rounded bg-amber-500 text-slate-950 text-xs font-bold">📸 Lock Shot</button>
+              <button onClick={() => window.print()} className="px-2.5 py-1 rounded bg-[#161f30] text-xs">PDF</button>
             </div>
           </header>
 
-          {/* Mobile Tabs */}
           <nav className="no-print lg:hidden grid grid-cols-3 bg-[#0b1019] border-b border-[#232f46] text-xs font-bold shrink-0">
             <button onClick={() => setTab('stage')} className={`py-2 border-b-2 ${tab === 'stage' ? 'border-amber-400 text-amber-400' : 'border-transparent text-slate-400'}`}>3D Stage</button>
-            <button onClick={() => setTab('cast')} className={`py-2 border-b-2 ${tab === 'cast' ? 'border-cyan-400 text-cyan-400' : 'border-transparent text-slate-400'}`}>Cast & Edit</button>
+            <button onClick={() => setTab('assets')} className={`py-2 border-b-2 ${tab === 'assets' ? 'border-cyan-400 text-cyan-400' : 'border-transparent text-slate-400'}`}>Stage & Cast</button>
             <button onClick={() => setTab('script')} className={`py-2 border-b-2 ${tab === 'script' ? 'border-emerald-400 text-emerald-400' : 'border-transparent text-slate-400'}`}>Script</button>
           </nav>
 
-          {/* Main Workspace */}
           <div className="no-print flex-1 min-h-0 flex overflow-hidden">
-            {/* Left Inspector */}
-            <aside className={`${tab === 'cast' ? 'flex w-full' : 'hidden'} lg:flex lg:w-72 bg-[#0f1520] border-r border-[#232f46] flex-col p-3 gap-3 overflow-y-auto text-xs`}>
-              <div className="flex gap-1.5">
-                <button onClick={() => updateSc(s => ({ ...s, entities: [...s.entities, { id: 'e-' + Date.now(), kind: 'character', name: 'ACTOR ' + (s.entities.length + 1), color: '#22d3ee', pos: [0, 0, 0], rotY: 0, scale: 1, pose: 'Idle', visible: true, locked: false, modelId: null }] }))} className="flex-1 py-1.5 rounded bg-cyan-500 text-slate-950 font-bold">+ Character</button>
-                <button onClick={() => updateSc(s => ({ ...s, entities: [...s.entities, { id: 'p-' + Date.now(), kind: 'prop', propType: 'car', name: 'Car', color: '#1d4ed8', pos: [1.5, 0, -1], rotY: 0, scale: 1, visible: true, locked: false }] }))} className="flex-1 py-1.5 rounded bg-amber-500 text-slate-950 font-bold">+ Car Prop</button>
+            <aside className={`${tab === 'assets' ? 'flex w-full' : 'hidden'} lg:flex lg:w-72 bg-[#0f1520] border-r border-[#232f46] flex-col p-3 gap-3 overflow-y-auto text-xs`}>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button onClick={() => setLeftTab('stage')} className={`py-1.5 rounded font-bold ${leftTab === 'stage' ? 'bg-emerald-500 text-slate-950' : 'bg-[#161f30]'}`}>Stage & Weather</button>
+                <button onClick={() => setLeftTab('cast')} className={`py-1.5 rounded font-bold ${leftTab === 'cast' ? 'bg-cyan-500 text-slate-950' : 'bg-[#161f30]'}`}>Cast</button>
               </div>
 
-              <div className="bg-[#161f30] p-2.5 rounded-xl border border-[#232f46] space-y-2">
-                <div className="font-bold text-emerald-400 uppercase text-[10px]">Environment & Time</div>
-                <select value={sc.env} onChange={e => updateSc(s => ({ ...s, env: e.target.value }))} className="w-full bg-[#0b1019] border border-[#232f46] rounded px-2 py-1">
-                  {ENVS.map(v => <option key={v} value={v}>{v.toUpperCase()}</option>)}
-                </select>
-                <div className="flex items-center gap-2">
-                  <span>Time: {sc.tod}h</span>
-                  <input type="range" min="0" max="23" value={sc.tod} onChange={e => updateSc(s => ({ ...s, tod: +e.target.value }))} className="flex-1" />
-                </div>
-              </div>
-
-              {selEnt && (
-                <div className="bg-[#161f30] p-2.5 rounded-xl border border-amber-500/50 space-y-2">
-                  <div className="flex justify-between font-bold text-amber-400">
-                    <span>{selEnt.name}</span>
-                    <div className="flex gap-1.5">
-                      <button onClick={() => updateSc(s => ({ ...s, entities: s.entities.map(x => x.id === selEnt.id ? { ...x, locked: !x.locked } : x) }))}>{selEnt.locked ? '🔒' : '🔓'}</button>
-                      <button onClick={() => { updateSc(s => ({ ...s, entities: s.entities.filter(x => x.id !== selEnt.id) })); setSelId(null); }} className="text-red-400">✕</button>
+              {leftTab === 'stage' && (
+                <div className="space-y-3">
+                  <div>
+                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-emerald-400 mb-1.5">Sets</h3>
+                    <div className="space-y-1">
+                      {ENVIRONMENTS.map(env => (
+                        <button
+                          key={env.id}
+                          onClick={() => updateActiveScene(s => ({ ...s, environment: env.id }))}
+                          className={`w-full text-left p-2 rounded-lg border ${sc.environment === env.id ? 'bg-[#161f30] border-emerald-400 text-white' : 'bg-[#0b1019] border-[#232f46] text-slate-300'}`}
+                        >
+                          <div className="font-semibold">{env.label}</div>
+                          <div className="text-[10px] text-slate-400">{env.desc}</div>
+                        </button>
+                      ))}
                     </div>
                   </div>
-                  <div className="grid grid-cols-3 gap-1">
-                    {['X', 'Y', 'Z'].map((ax, i) => (
-                      <input key={ax} type="number" step="0.2" value={selEnt.pos[i]} onChange={e => { const p = [...selEnt.pos]; p[i] = +e.target.value; updateSc(s => ({ ...s, entities: s.entities.map(x => x.id === selEnt.id ? { ...x, pos: p } : x) })); }} className="bg-[#0b1019] border border-[#232f46] rounded px-1 py-0.5 text-[11px]" />
-                    ))}
+
+                  <div>
+                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-cyan-400 mb-1.5">
+                      Time of Day: {Math.floor(sc.tod ?? 12)}:{(sc.tod ?? 12) % 1 ? '30' : '00'}
+                    </h3>
+                    <input
+                      type="range" min="0" max="24" step="0.5" value={sc.tod ?? 12}
+                      onChange={(e) => updateActiveScene((s) => ({ ...s, tod: Number(e.target.value) }))}
+                      className="w-full"
+                    />
+                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-cyan-400 mt-3 mb-1.5">Weather</h3>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {['none', 'rain', 'smoke'].map((w) => (
+                        <button
+                          key={w}
+                          onClick={() => updateActiveScene((s) => ({ ...s, weather: w }))}
+                          className={`py-1.5 rounded-lg border text-xs capitalize ${(sc.weather || 'none') === w ? 'bg-[#161f30] border-cyan-400 text-cyan-300' : 'bg-[#0b1019] border-[#232f46] text-slate-300'}`}
+                        >
+                          {w}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    <input type="color" value={selEnt.color} onChange={e => updateSc(s => ({ ...s, entities: s.entities.map(x => x.id === selEnt.id ? { ...x, color: e.target.value } : x) }))} className="w-full h-7 bg-transparent" />
-                    {selEnt.kind === 'character' && (
-                      <select value={selEnt.pose} onChange={e => updateSc(s => ({ ...s, entities: s.entities.map(x => x.id === selEnt.id ? { ...x, pose: e.target.value } : x) }))} className="bg-[#0b1019] border border-[#232f46] rounded px-1">
-                        {POSES.map(p => <option key={p} value={p}>{p}</option>)}
-                      </select>
-                    )}
-                  </div>
-                  {selEnt.kind === 'character' && proj.models.length > 0 && (
-                    <select value={selEnt.modelId || ''} onChange={e => updateSc(s => ({ ...s, entities: s.entities.map(x => x.id === selEnt.id ? { ...x, modelId: e.target.value || null } : x) }))} className="w-full bg-[#0b1019] border border-cyan-500/40 rounded px-1.5 py-1 text-[11px]">
-                      <option value="">Default Mannequin</option>
-                      {proj.models.map(m => <option key={m.id} value={m.id}>{m.name}</option>)}
+                </div>
+              )}
+
+              {leftTab === 'cast' && (
+                <div className="space-y-2">
+                  <button
+                    onClick={() => {
+                      const id = 'e-' + Date.now();
+                      updateActiveScene(s => ({ ...s, entities: [...s.entities, { id, kind: 'character', name: 'ACTOR ' + (s.entities.length + 1), color: '#22d3ee', pos: [0, 0, 0], rotY: 0, scale: 1, pose: 'Idle', visible: true, locked: false, modelId: null }] }));
+                      setSelId(id);
+                    }}
+                    className="w-full py-1.5 rounded bg-cyan-500 text-slate-950 font-bold"
+                  >+ Add Character</button>
+                  {sc.entities.map(e => (
+                    <div key={e.id} onClick={() => setSelId(e.id)} className={`p-2 rounded border cursor-pointer flex justify-between ${e.id === selId ? 'border-amber-400 bg-[#161f30]' : 'border-[#232f46] bg-[#0b1019]'}`}>
+                      <span>{e.name}</span>
+                      <span className="text-[10px] text-slate-400">{e.pose || 'Prop'}</span>
+                    </div>
+                  ))}
+                  {selId && sc.entities.find(x => x.id === selId)?.kind === 'character' && (
+                    <select
+                      value={sc.entities.find(x => x.id === selId)?.pose || 'Idle'}
+                      onChange={e => updateActiveScene(s => ({ ...s, entities: s.entities.map(x => x.id === selId ? { ...x, pose: e.target.value } : x) }))}
+                      className="w-full bg-[#0b1019] border border-[#232f46] rounded p-1.5"
+                    >
+                      {POSES.map(p => <option key={p} value={p}>{p}</option>)}
                     </select>
                   )}
                 </div>
               )}
             </aside>
 
-            {/* Center 3D Viewport */}
-            <main
-              onDragOver={e => e.preventDefault()}
-              onDrop={e => { e.preventDefault(); if (e.dataTransfer.files?.length) import3D(Array.from(e.dataTransfer.files)); }}
-              className={`${tab === 'stage' ? 'flex w-full' : 'hidden'} lg:flex flex-1 min-w-0 flex-col relative`}
-            >
+            <main className={`${tab === 'stage' ? 'flex w-full' : 'hidden'} lg:flex flex-1 min-w-0 flex-col relative`}>
               <div className="h-9 bg-[#0f1520] border-b border-[#232f46] px-2 flex items-center justify-between">
                 <div className="flex gap-1">
                   {sc.cameras.map(c => (
-                    <button key={c.id} onClick={() => updateSc(s => ({ ...s, activeCam: c.id }))} className={`px-2 py-0.5 rounded text-[10px] font-bold ${c.id === sc.activeCam ? 'bg-amber-500 text-slate-950' : 'bg-[#161f30]'}`}>{c.name}</button>
+                    <button key={c.id} onClick={() => updateActiveScene(s => ({ ...s, activeCam: c.id }))} className={`px-2 py-0.5 rounded text-[10px] font-bold ${c.id === sc.activeCam ? 'bg-amber-500 text-slate-950' : 'bg-[#161f30]'}`}>{c.name}</button>
                   ))}
                 </div>
                 <div className="flex gap-1">
                   <button onClick={() => setGizmoMode('translate')} className={`px-2 py-0.5 rounded text-[10px] ${gizmoMode === 'translate' ? 'bg-cyan-500 text-slate-950 font-bold' : 'bg-[#161f30]'}`}>Move</button>
                   <button onClick={() => setGizmoMode('rotate')} className={`px-2 py-0.5 rounded text-[10px] ${gizmoMode === 'rotate' ? 'bg-cyan-500 text-slate-950 font-bold' : 'bg-[#161f30]'}`}>Rot</button>
-                  <button onClick={() => setAspect(a => a === '2.39:1' ? '16:9' : a === '16:9' ? 'Off' : '2.39:1')} className="px-2 py-0.5 rounded bg-[#161f30] text-[10px] font-mono">{aspect}</button>
                 </div>
               </div>
 
-              <div className="flex-1 relative">
-                <div ref={mountRef} className="w-full h-full" />
-                {aspect !== 'Off' && (
-                  <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
-                    <div style={{ aspectRatio: aspect === '2.39:1' ? '2.39/1' : '16/9', width: '92%', maxHeight: '84%' }} className="border border-amber-400/70" />
-                  </div>
-                )}
-                <div className="absolute bottom-2 left-2 right-2 bg-[#0f1520]/90 border border-[#232f46] rounded-xl p-2 flex items-center gap-2">
-                  <span className="text-[11px] font-mono text-cyan-400 font-bold">{cam.focal}mm</span>
-                  <input type="range" min="18" max="100" value={cam.focal} onChange={e => updateSc(s => ({ ...s, cameras: s.cameras.map(c => c.id === s.activeCam ? { ...c, focal: +e.target.value } : c) }))} className="flex-1" />
-                  <button onClick={captureShot} className="px-3 py-1 rounded-lg bg-amber-500 text-slate-950 font-bold text-xs">Lock Shot</button>
-                </div>
+              <div className="flex-1 min-h-0 relative">
+                <StageViewport
+                  scene={sc}
+                  selId={selId}
+                  onSelect={setSelId}
+                  onUpdateEntity={(id, patch) => updateActiveScene(s => ({ ...s, entities: s.entities.map(x => x.id === id ? { ...x, ...patch } : x) }))}
+                  onCameraChange={(patch) => updateActiveScene(s => ({ ...s, cameras: s.cameras.map(c => c.id === s.activeCam ? { ...c, ...patch } : c) }))}
+                  gizmoMode={gizmoMode}
+                  viewportApiRef={viewportApiRef}
+                />
               </div>
             </main>
 
-            {/* Right Script Panel */}
             <aside className={`${tab === 'script' ? 'flex w-full' : 'hidden'} lg:flex lg:w-80 bg-[#0f1520] border-l border-[#232f46] flex-col p-3 gap-2 overflow-y-auto text-xs`}>
-              <input value={sc.heading} onChange={e => updateSc(s => ({ ...s, heading: e.target.value }))} className="bg-[#161f30] border border-[#232f46] rounded px-2 py-1.5 font-mono font-bold text-amber-300" />
               <div className="flex justify-between items-center">
-                <select value={blkType} onChange={e => setBlkType(e.target.value)} className="bg-[#161f30] border border-[#232f46] rounded px-2 py-1">
-                  {['Action', 'Character', 'Dialogue', 'Transition'].map(t => <option key={t}>{t}</option>)}
-                </select>
-                <button onClick={() => setTanglish(t => !t)} className={`px-2 py-1 rounded text-[10px] font-bold ${tanglish ? 'bg-emerald-500 text-slate-950' : 'bg-[#161f30]'}`}>
+                <span className="font-bold text-amber-400">Screenplay</span>
+                <button onClick={() => setTanglish(t => !t)} className={`px-2 py-0.5 rounded text-[10px] font-bold ${tanglish ? 'bg-emerald-500 text-slate-950' : 'bg-[#161f30]'}`}>
                   {tanglish ? 'Tanglish → தமிழ்' : 'English'}
                 </button>
               </div>
@@ -458,59 +745,31 @@
               <button
                 onClick={() => {
                   if (!blkText.trim()) return;
-                  const txt = tanglish && blkType !== 'Character' ? toTamil(blkText.trim()) : blkText.trim();
-                  updateSc(s => ({ ...s, script: [...s.script, { id: 'b-' + Date.now(), type: blkType, text: txt }] }));
+                  const txt = tanglish ? toTamil(blkText.trim()) : blkText.trim();
+                  updateActiveScene(s => ({ ...s, script: [...s.script, { id: 'b-' + Date.now(), type: 'Dialogue', text: txt }] }));
                   setBlkText('');
                 }}
                 className="py-1.5 rounded bg-cyan-500 text-slate-950 font-bold"
               >+ Add Line</button>
-
-              <div className="flex-1 space-y-2 pt-2 border-t border-[#232f46] font-tamil">
-                {sc.script.map(b => (
-                  <div key={b.id} onClick={() => { if ('speechSynthesis' in window) { const u = new SpeechSynthesisUtterance(b.text); u.lang = /[\u0B80-\u0BFF]/.test(b.text) ? 'ta-IN' : 'en-IN'; speechSynthesis.speak(u); } }} className="p-1.5 rounded bg-[#161f30]/70 cursor-pointer">
-                    <div className="text-[10px] font-mono text-cyan-400">{b.type}</div>
-                    <div>{b.text}</div>
-                  </div>
-                ))}
+              <div className="space-y-1.5 pt-2 border-t border-[#232f46] font-tamil">
+                {sc.script.map(b => <div key={b.id} className="p-1.5 rounded bg-[#161f30]/70">{b.text}</div>)}
               </div>
             </aside>
           </div>
 
-          {/* Bottom Storyboard Strip */}
-          <footer className="no-print h-28 shrink-0 bg-[#0b1019] border-t border-[#232f46] px-2.5 py-2 flex items-center gap-2 overflow-x-auto">
+          <footer className="no-print h-24 shrink-0 bg-[#0b1019] border-t border-[#232f46] px-2.5 py-1.5 flex items-center gap-2 overflow-x-auto">
             {sc.shots.map(sh => (
-              <div key={sh.id} className="h-full w-40 shrink-0 rounded-lg border border-[#232f46] bg-[#161f30] p-1 flex flex-col justify-between">
-                <div className="h-16 bg-black rounded overflow-hidden relative">
+              <div key={sh.id} className="h-full w-36 shrink-0 rounded-lg border border-[#232f46] bg-[#161f30] p-1 flex flex-col justify-between">
+                <div className="h-12 bg-black rounded overflow-hidden relative">
                   {sh.thumb && <img src={sh.thumb} className="w-full h-full object-cover" />}
-                  <span className="absolute top-1 left-1 bg-black/80 px-1 rounded text-[9px] font-mono text-amber-400">{sh.code}</span>
+                  <span className="absolute top-0.5 left-1 bg-black/80 px-1 rounded text-[9px] font-mono text-amber-400">{sh.code}</span>
                 </div>
-                <div className="text-[10px] truncate font-tamil">{sh.dialogue || sh.shot}</div>
+                <div className="text-[10px] truncate font-tamil">{sh.dialogue || `${sh.focal}mm`}</div>
               </div>
             ))}
-            <button onClick captureShot={captureShot} onClick={captureShot} className="h-full w-24 shrink-0 rounded-lg border border-dashed border-amber-500/50 text-amber-400 text-xs font-bold">+ Shot</button>
+            <button onClick={captureShot} className="h-full w-24 shrink-0 rounded-lg border border-dashed border-amber-500/50 text-amber-400 text-xs font-bold">+ Shot</button>
           </footer>
 
-          {/* Animatic Modal */}
-          {animOpen && sc.shots.length > 0 && (
-            <div className="no-print fixed inset-0 z-50 bg-black/90 flex items-center justify-center p-4">
-              <div className="bg-[#0f1520] border border-[#232f46] rounded-xl max-w-2xl w-full overflow-hidden">
-                <div className="p-3 flex justify-between border-b border-[#232f46]">
-                  <span className="text-xs font-bold text-amber-400">ANIMATIC PREVIEW</span>
-                  <button onClick={() => setAnimOpen(false)} className="text-xs px-2 py-0.5 bg-slate-800 rounded">Close</button>
-                </div>
-                <div className="aspect-video bg-black relative">
-                  {sc.shots[animIdx % sc.shots.length]?.thumb && <img src={sc.shots[animIdx % sc.shots.length].thumb} className="w-full h-full object-cover" />}
-                  <div className="absolute bottom-3 inset-x-3 bg-black/80 p-2 rounded text-center text-sm font-tamil">{sc.shots[animIdx % sc.shots.length]?.dialogue}</div>
-                </div>
-                <div className="p-2.5 flex justify-between">
-                  <button onClick={() => setAnimIdx(i => (i + 1) % sc.shots.length)} className="px-3 py-1 bg-amber-500 text-slate-950 font-bold rounded text-xs">Next Shot →</button>
-                  <span className="text-xs font-mono">{(animIdx % sc.shots.length) + 1} / {sc.shots.length}</span>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {/* Print PDF Sheet */}
           <div className="hidden print-only p-6 bg-white text-black font-tamil">
             <h1 className="text-xl font-bold mb-4">{proj.title}</h1>
             <div className="grid grid-cols-2 gap-4">
@@ -523,11 +782,10 @@
               ))}
             </div>
           </div>
-
-          {toast && <div className="no-print fixed bottom-32 right-4 bg-amber-500 text-slate-950 px-3 py-1.5 rounded-lg text-xs font-bold shadow-lg">{toast}</div>}
         </div>
       );
     }
+
     ReactDOM.createRoot(document.getElementById('root')).render(<App />);
   </script>
 </body>
